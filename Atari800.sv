@@ -73,7 +73,7 @@ wire [5:0] CPU_SPEEDS[8] ='{6'd1,6'd2,6'd4,6'd8,6'd16,6'd0,6'd0,6'd0};
 //                                      1         1         1
 // 6     7         8         9          0         1         2
 // 45678901234567890123456789012345 67890123456789012345678901234567
-// XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX                     
+// XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX   XXXXXX            
 
 
 `include "build_id.v" 
@@ -118,6 +118,7 @@ localparam CONF_STR = {
 	"P2O[9:7],CPU speed,1x,2x,4x,8x,16x;",
 	"P2-;",
 	"P2O[2],Machine,XL/XE,400/800;",
+	"d1P2O[110],400/800 OS ROM type,10KB,16KB;",
 	"H1P2O[15:13],RAM XL,64K,128K,320K(Compy),320K(Rambo),576K(Compy),576K(Rambo),1MB,4MB(Axlon);",
 	"h1P2O[37:35],RAM 800,8K,16K,32K,48K,52K,4MB(Axlon);",
 	"d5P2O[42],PBI BIOS,Disabled,Enabled;",
@@ -126,25 +127,31 @@ localparam CONF_STR = {
 	"P2-;",
 	"P2O[41],Use bootX.rom,Enabled,Disabled;",
 	"P2-;",
-	"P2FC4,ROMBIN,XL/XE OS;",
+	"P2FC4,ROMBIN,OS 16K;",
 	"P2FC5,ROMBIN,Basic;",
-	"P2FC6,ROMBIN,OS-A/B;",
+	"P2FC6,ROMBIN,OS 10K (400/800);",
 	"P2FC3,ROMBIN,TurboFreezer;",
 	"P3,Video;",
 	"P3-;",
 	"P3O[5],Video mode,PAL,NTSC;",
+	"hCP3O[112:111],NTSC rate Hz,59.92,59.94,60;",
+	"HCP3O[113],PAL rate Hz,49.86,50;",
 	"P3O[62:61],Interlace hack,Disabled,Weave,Bob;",
 	"P3-;",
 	"P3O[60:59],VBXE,Disabled,$D640,$D740;",
-	"dBP3O[63],Fix VBXE NTSC bug,Disabled,Enabled;",
+	"dBP3O[63],VBXE FX version,1.27,1.26a;",
+	"dBP3O[115],VBXE Blitter,Normal,Turbo;",
 	"dBP3FC2,ACT,VBXE Palette;",
 	"P3-;",
-	"P3O[23:22],Aspect ratio,Original,Full Screen,[ARC1],[ARC2];",
-	"P3O[19:17],Scandoubler FX,None,HQ2x,CRT 25%,CRT 50%,CRT 75%;",
+	"P3O[114],GTIA xcolor,Off,On;",
+	"P3O[34],GTIA clip,Disabled,Enabled;",
+	"P3-;",
 	"d3P3O[31],NTSC artifacting,No,Yes;",
 	"d4P3O[55],Artifacting colors,Set 1,Set 2;",
 	"d4P3O[58],Swap artif. colors,No,Yes;",
-	"P3O[34],Clip sides,Disabled,Enabled;",
+	"P3-;",
+	"P3O[23:22],Aspect ratio,Original,Full Screen,[ARC1],[ARC2];",
+	"P3O[19:17],Scandoubler FX,None,HQ2x,CRT 25%,CRT 50%,CRT 75%;",
 	"P3O[30:29],Scale,Normal,V-Integer,Narrower HV-Integer,Wider HV-Integer;",
 	"d0P3O[24],Vertical Crop,Disabled,216p(5x);",
 	"d0P3O[28:25],Crop Offset,0,2,4,8,10,12,-12,-10,-8,-6,-4,-2;",
@@ -201,7 +208,9 @@ localparam CONF_STR = {
 	"V,v",`BUILD_DATE
 };
 
-////////////////////   CLOCKS   ///////////////////
+//////////////////// (Video) CLOCKS ///////////////////
+
+wire [2:0] video_hz_config = pal_video ? {2'b10,pal_hz} : {1'b0,ntsc_hz};
 
 wire locked;
 wire clk_sys;
@@ -211,15 +220,77 @@ wire clk_vdo;
 pll pll
 (
 	.refclk(CLK_50M),
-	.rst(0),
+	.rst(1'b0),
 	.outclk_0(clk_sys),
 	.outclk_1(clk_mem),
 	.outclk_2(clk_vdo),
+	.reconfig_to_pll(reconfig_to_pll),
+	.reconfig_from_pll(reconfig_from_pll),
 	.locked(locked)
 );
 
-// Dedicated PSRAM PLL.  The original core PLL above is untouched so the
-// Atari system clock and video clocks keep their original frequencies.
+wire [63:0] reconfig_to_pll;
+wire [63:0] reconfig_from_pll;
+wire        cfg_waitrequest;
+reg         cfg_write;
+reg   [5:0] cfg_address;
+reg  [31:0] cfg_data;
+
+pll_cfg pll_cfg
+(
+	.mgmt_clk(CLK_50M),
+	.mgmt_reset(1'b0),
+	.mgmt_waitrequest(cfg_waitrequest),
+	.mgmt_read(1'b0),
+	.mgmt_readdata(),
+	.mgmt_write(cfg_write),
+	.mgmt_address(cfg_address),
+	.mgmt_writedata(cfg_data),
+	.reconfig_to_pll(reconfig_to_pll),
+	.reconfig_from_pll(reconfig_from_pll)
+);
+
+always @(posedge CLK_50M) begin : cfg_block
+	reg [2:0] vcnf = 3'b000, vcnf_prev = 3'b000;
+	reg [2:0] state = 0;
+
+	vcnf <= video_hz_config;
+	vcnf_prev <= vcnf;
+
+	cfg_write <= 0;
+	if(vcnf_prev != vcnf) state <= 1;
+
+	if(!cfg_waitrequest) begin
+		if(state) state <= state+1'd1;
+		case(state)
+			1: begin
+				cfg_address <= 0;
+				cfg_data <= 0;
+				cfg_write <= 1;
+			end
+			3: begin
+				cfg_address <= 7;
+				case(vcnf_prev)
+					3'b100: cfg_data <= 343806291;
+					3'b101: cfg_data <= 452723913;
+					3'b000: cfg_data <= 702813244;
+					3'b001: cfg_data <= 714143711;
+					3'b010: cfg_data <= 753550208;
+					default: cfg_data <= 0;
+				endcase
+				cfg_write <= 1;
+			end
+			5: begin
+				cfg_address <= 2;
+				cfg_data <= 0;
+				cfg_write <= 1;
+			end
+		endcase
+	end
+end
+
+// Dedicated PSRAM PLL.  Kept separate from the dynamically reconfigured
+// core PLL so PSRAM clocking is unaffected by video-rate changes.
 wire psram_locked;
 wire clk_ram;
 wire clk_cap;
@@ -244,6 +315,8 @@ psram_pll psram_pll
 	.phase_done(psram_phase_done)
 );
 
+// clk_sys is the bridge reference clock, so a core-PLL reconfiguration
+// re-runs PSRAM init/calibration while the locked signal is low.
 wire psram_init = ~(locked && psram_locked);
 wire reset = RESET | psram_init | ~psram_cal_ready;
 
@@ -428,6 +501,7 @@ hps_io #(.CONF_STR(CONF_STR), .VDNUM(8)) hps_io
 	.buttons(buttons),
 	.status(status),
 	.status_menumask({
+		menu_ntsc, // C
 		menu_vbxe, // B
 		pokeymax_enable & (pokeymax_covox_restrict | pokeymax_sid_restrict), // A
 		pokeymax_enable & pokeymax_psg_restrict, // 9
@@ -479,7 +553,8 @@ hps_ext hps_ext
 	.cart2_select(cart2_select),
 	.atari_status1(atari_status1),
 	.atari_status2(atari_status2),
-	
+	.atari_status3(atari_status3),
+
 	.uart_addr(uart_addr),
 	.uart_enable(uart_enable),
 	.uart_wr(uart_wr),
@@ -496,7 +571,8 @@ hps_ext hps_ext
 	.emu_cart_trigger(~status[68])
 );
 
-wire [7:0] R,G,B, Ro,Go,Bo;
+wire [31:0] R,G,B;
+wire [7:0] Ro,Go,Bo;
 wire HBlank,VBlank,HBlank_o,VBlank_o;
 wire VSync, HSync, VSync_o, HSync_o;
 wire ce_pix;
@@ -513,8 +589,6 @@ assign AUDIO_S = 1;
 assign AUDIO_MIX = status[4:3];
 
 wire areset;
-
-assign SDRAM_CKE = 1;
 
 wire SIO_MODE = status[16];
 wire SIO_IN,SIO_OUT, SIO_CLKOUT, SIO_CLKIN, SIO_CMD, SIO_PROC, SIO_MOTOR, SIO_IRQ;
@@ -537,6 +611,7 @@ atari800top atari800top
 	.SDRAM_nCS(SDRAM_nCS),
 	.SDRAM_DQMH(SDRAM_DQMH),
 	.SDRAM_DQML(SDRAM_DQML),
+	.SDRAM_CKE(SDRAM_CKE),
 
 	.PSRAM_SCLK(PSRAM_SCLK),
 	.PSRAM_CE_N(PSRAM_CE_N),
@@ -567,7 +642,7 @@ atari800top atari800top
 	.TURBOFREEZER_ROM_LOADED(turbofreezer_rom_loaded),
 	.SDRAM_READY(sdram_ready),
 	//.OSD_PAUSE(file_download),
-	.OSD_PAUSE(0),
+	.OSD_PAUSE(1'b0),
 	.SET_RESET_IN(set_reset),
 	.SET_PAUSE_IN(set_pause),
 	.SET_FREEZER_IN(set_freezer),
@@ -606,12 +681,14 @@ atari800top atari800top
 
 	.PAL(pal_video),
 	.CLIP_SIDES(status[34]),
+	.GTIA_XCOLOR(status[114]),
 	.VGA_VS(VSync_o),
 	.VGA_HS(HSync_o),
 	.VGA_B(Bo),
 	.VGA_G(Go),
 	.VGA_R(Ro),
 	.VGA_PIXCE(ce_pix_raw),
+	.VGA_BLANK(),
 	.interlace_enable(status[62] | status[61]),
 	.interlace(interlace),
 	.interlace_field(interlace_field),
@@ -621,12 +698,14 @@ atari800top atari800top
 	.CPU_SPEED(CPU_SPEEDS[status[9:7]]),
 	.RAM_SIZE(ram_config),
 	.OS_MODE_800(mode800),
+	.OS_800_16K(os800_16k),
 	.PBI_MODE(modepbi),
 	.XEX_LOADER_MODE(xex_loader_mode),
 	.WARM_RESET_MENU(status[39]),
 	.COLD_RESET_MENU(status[40] | buttons[1]),
 	.RTC(rtc),
-	.VBXE_MODE({status[63],status[60:59]}),
+	.CLK_CONF(video_hz_config),
+	.VBXE_MODE({status[115],~status[63],status[60:59]}),
 	.VBXE_PALETTE_RGB(vbxe_palette_rgb_out),
 	.VBXE_PALETTE_INDEX(vbxe_palette_index),
 	.VBXE_PALETTE_COLOR(vbxe_palette_color),
@@ -638,7 +717,7 @@ atari800top atari800top
 	.SIO_MODE(SIO_MODE),
 	.SIO_IN(SIO_IN),
 	.SIO_OUT(SIO_OUT),
-	//.SIO_CLKOUT(SIO_CLKOUT),
+	.SIO_CLKOUT(SIO_CLKOUT),
 	.SIO_CLKIN(SIO_CLKIN),
 	.SIO_CMD(SIO_CMD),
 	.SIO_PROC(SIO_PROC),
@@ -744,7 +823,10 @@ video_mixer #(.GAMMA(1)) video_mixer
 	.scandoubler(~interlace && (scale || forced_scandoubler)),
 	.hq2x(scale==1),
 	.freeze_sync(),
-	.VGA_DE(vga_de)
+	.VGA_DE(vga_de),
+	.R(R[7:0]),
+	.G(G[7:0]),
+	.B(B[7:0])
 );
 
 ////////////////   ROM   ////////////////////
@@ -790,6 +872,7 @@ wire menu_artifacting = status[31];
 wire menu_vbxe = status[59] | status[60];
 
 reg mode800 = 0;
+reg os800_16k = 0;
 reg modepbi = 0;
 wire xex_loader_mode;
 reg splashpbi = 0;
@@ -797,21 +880,28 @@ reg [7:0] drivesmodepbi = 0;
 reg [2:0] bootpbi = 0;
 reg [2:0] ram_config = 0;
 reg pal_video = 0;
+reg pal_hz = 0;
+reg [1:0] ntsc_hz = 0;
 
 wire [15:0] atari_status1;
 wire [15:0] atari_status2;
+wire [15:0] atari_status3;
 wire [2:0] atari_hotkeys;
-assign atari_status1 = {~status[38], 4'b0000, status[12:10], modepbi & ~xex_loader_mode, status[57], 1'b0, ~status[41], mode800, atari_hotkeys};
+assign atari_status1 = {~status[38], 4'b0000, status[12:10], modepbi & ~xex_loader_mode, status[57], os800_16k, ~status[41], mode800, atari_hotkeys};
 assign atari_status2 = {tape_fifo_full, tape_fifo_empty, tape_active, tape_slow, splashpbi, bootpbi, drivesmodepbi};
+assign atari_status3 = {13'b0000000000000, video_hz_config};
 
 always @(posedge clk_sys) if(areset) begin
 	mode800 <= menu_mode800;
+	os800_16k <= status[110];
 	modepbi <= ~menu_mode800 & menu_pbibios & pbi_rom_loaded;
 	splashpbi <= status[43];
 	bootpbi <= status[54:52];
 	drivesmodepbi <= status[51:44];
 	ram_config <= (menu_mode800 ? status[37:35] : status[15:13]);
 	pal_video <= ~menu_ntsc;
+	pal_hz <= status[113];
+	ntsc_hz <= status[112:111];
 end
 
 reg pbi_rom_loaded = 0;

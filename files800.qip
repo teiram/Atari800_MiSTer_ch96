@@ -14,6 +14,7 @@ set_global_assignment -name VHDL_FILE rtl/common/a8core/enable_divider.vhdl
 set_global_assignment -name VHDL_FILE rtl/common/a8core/gtia.vhdl
 set_global_assignment -name VHDL_FILE rtl/common/a8core/gtia_palette.vhdl
 set_global_assignment -name VHDL_FILE rtl/common/a8core/gtia_player.vhdl
+set_global_assignment -name VHDL_FILE rtl/common/a8core/gtia_priority_store.vhdl
 set_global_assignment -name VHDL_FILE rtl/common/a8core/gtia_priority.vhdl
 set_global_assignment -name VHDL_FILE rtl/common/a8core/irq_glue.vhdl
 set_global_assignment -name VHDL_FILE rtl/common/a8core/pbi_rom.vhdl
@@ -65,6 +66,7 @@ set_global_assignment -name VHDL_FILE rtl/common/components/syncreset_enable_div
 set_global_assignment -name VHDL_FILE rtl/common/components/complete_address_decoder.vhdl
 set_global_assignment -name VHDL_FILE rtl/common/components/delay_line.vhdl
 set_global_assignment -name VHDL_FILE rtl/common/components/generic_ram_infer.vhdl
+set_global_assignment -name VHDL_FILE rtl/common/components/large_bram.vhdl
 set_global_assignment -name VHDL_FILE rtl/common/components/mult_infer.vhdl
 set_global_assignment -name VHDL_FILE rtl/common/components/ps2_keyboard.vhdl
 set_global_assignment -name VHDL_FILE rtl/common/components/sdram_statemachine.vhdl

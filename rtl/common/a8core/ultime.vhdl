@@ -10,7 +10,8 @@ port (
 	data_in: in std_logic_vector(7 downto 0);
 	wr_en: in std_logic;
 	data_out: out std_logic_vector(7 downto 0);
-	rtc_in: in std_logic_vector(64 downto 0)
+	rtc_in : in std_logic_vector(64 downto 0);
+	clk_conf : in std_logic_vector(2 downto 0) := "000"
 );
 end DS1305Redux;
 
@@ -28,6 +29,7 @@ signal spi_en_next: std_logic;
 
 signal spi_clk_old : std_logic;
 signal spi_en_old : std_logic;
+signal spi_clk_rest : std_logic;
 
 signal spi_out: std_logic;
 signal spi_addr: std_logic_vector(6 downto 0);
@@ -91,12 +93,15 @@ begin
 		spi_clk_old <= spi_clk_reg;
 		if (spi_en_reg = '1') then
 			if spi_en_old = '0' then
+				spi_clk_rest <= spi_clk_reg;
 				spi_addr_count <= "111";
 				data_count <= "111";
 				spi_addr_ready <= '0';
 				spi_out <= '1';
 				spi_write <= '0';
-			elsif (spi_clk_old = '0') and (spi_clk_reg = '1') then
+			elsif (spi_clk_old /= spi_clk_reg) and
+			      ((((spi_addr_ready = '0') or (spi_write = '1')) and (spi_clk_reg = spi_clk_rest)) or
+			       ((spi_addr_ready = '1') and (spi_write = '0') and (spi_clk_reg /= spi_clk_rest))) then
 				if spi_addr_ready = '0' then
 					if spi_addr_count = "111" then
 						spi_write <= spi_in_reg;
@@ -153,10 +158,19 @@ end process;
 
 process(clk)
 	variable clk_counter : integer := 0;
+	variable clk_core : integer := 0;
 begin
 	if rising_edge(clk) then
 		seconds_tick <= '0';
-		if clk_counter = 28636364 then
+		case clk_conf is
+			when "100" => clk_core := 28375152;
+			when "101" => clk_core := 28454400;
+			when "000" => clk_core := 28636364;
+			when "001" => clk_core := 28644608;
+			when "010" => clk_core := 28673280;
+			when others => null;
+		end case;
+		if clk_counter = clk_core then
 			seconds_tick <= '1';
 			clk_counter := 0;
 		else

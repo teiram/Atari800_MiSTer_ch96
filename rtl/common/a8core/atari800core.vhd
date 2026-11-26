@@ -28,6 +28,7 @@ ENTITY atari800core IS
 	(
 		CLK :  IN  STD_LOGIC; -- cycle_length*1.79MHz
 		RESET_N : IN STD_LOGIC;
+		POWER_RESET : IN STD_LOGIC := '0';
 
 		-- VIDEO OUT - PAL/NTSC, original Atari timings approx (may be higher res)
 		VIDEO_VS :  OUT  STD_LOGIC;
@@ -180,18 +181,22 @@ ENTITY atari800core IS
 		EMU_FLASH_SLAVE : out std_logic;
 		PAL :  in STD_LOGIC;
 		CLIP_SIDES : in STD_LOGIC;
+		GTIA_XCOLOR : in STD_LOGIC;
 		ROM_IN_RAM : in std_logic;
 		THROTTLE_COUNT_6502 : in STD_LOGIC_VECTOR(5 DOWNTO 0);
 		HALT : in std_logic;
 		freezer_enable: in std_logic;
 		freezer_activate: in std_logic;
-		ATARI800MODE : in std_logic := '0';
+		ATARI800MODE : in std_logic;
+		ATARI800MODE_16K : in std_logic;
 		PBI_ROM_MODE : in std_logic := '0';
 		XEX_LOADER_MODE : in std_logic := '0';
 		RTC : IN STD_LOGIC_VECTOR(64 DOWNTO 0);
+		CLK_CONF : IN STD_LOGIC_VECTOR(2 DOWNTO 0);
 		VBXE_SWITCH : IN STD_LOGIC;
 		VBXE_REG_BASE : IN STD_LOGIC;
-		VBXE_NTSC_FIX : IN STD_LOGIC;
+		VBXE_VER_127 : IN STD_LOGIC;
+		VBXE_TURBO : IN STD_LOGIC;
 		VBXE_PALETTE_RGB : IN STD_LOGIC_VECTOR(2 downto 0);
 		VBXE_PALETTE_INDEX : IN STD_LOGIC_VECTOR(7 downto 0);
 		VBXE_PALETTE_COLOR : IN STD_LOGIC_VECTOR(6 downto 0);
@@ -244,7 +249,8 @@ signal GTIA_HIGHRES_IN : std_logic;
 signal GTIA_ACTIVE_HR_OUT : std_logic_vector(1 downto 0);
 signal GTIA_ACTIVE_HR_IN : std_logic_vector(1 downto 0);
 signal GTIA_PRIOR : std_logic_vector(7 downto 0);
-signal GTIA_PRIOR_RAW : std_logic_vector(7 downto 0);
+signal GTIA_PRIOR_IN : std_logic_vector(9 downto 0);
+signal GTIA_PRIOR_RAW : std_logic_vector(9 downto 0);
 signal GTIA_HPOS : std_logic_vector(7 downto 0);
 signal GTIA_PF0_IN : std_logic_vector(7 downto 0);
 signal GTIA_PF1_IN : std_logic_vector(7 downto 0);
@@ -253,13 +259,23 @@ signal GTIA_PF0_OUT : std_logic_vector(7 downto 0);
 signal GTIA_PF1_OUT : std_logic_vector(7 downto 0);
 signal GTIA_PF2_OUT : std_logic_vector(7 downto 0);
 signal GTIA_PF3_OUT : std_logic_vector(7 downto 0);
-signal GTIA_XCOLOR : std_logic;
+signal VBXE_XCOLOR : std_logic;
 signal GTIA_PALETTE : std_logic_vector(1 downto 0);
+signal CLIP_SIDES_GTIA : std_logic;
+signal XCOLOR_GTIA : std_logic;
 
 -- GTIA PALETTE
 signal VIDEO_R_GTIA : std_logic_vector(7 downto 0);
 signal VIDEO_G_GTIA : std_logic_vector(7 downto 0);
 signal VIDEO_B_GTIA : std_logic_vector(7 downto 0);
+
+-- VBXE memory
+signal vbxe_vram_addr : std_logic_vector(18 downto 0);
+signal vbxe_vram_data : std_logic_vector(7 downto 0);
+signal vbxe_vram_data_in : std_logic_vector(7 downto 0);
+signal vbxe_vram_request : std_logic;
+signal vbxe_vram_wr_en : std_logic;
+signal vbxe_vram_request_complete : std_logic;
 
 -- VBXE PALETTE
 signal VIDEO_R_VBXE : std_logic_vector(7 downto 0);
@@ -285,7 +301,6 @@ SIGNAL	CPU_SHARED_ENABLE :  STD_LOGIC;
 SIGNAL	ENABLE_179_MEMWAIT :  STD_LOGIC;
 SIGNAL	ANTIC_ENABLE_179 :  STD_LOGIC;
 SIGNAL	ANTIC_ENABLE_179_DOUBLE :  STD_LOGIC;
-SIGNAL	CLOCK_SHIFT : STD_LOGIC_VECTOR(cycle_length-1 downto 0);
 
 -- MEMORY IS READY - input to all devices
 SIGNAL	MEMORY_DATA :  STD_LOGIC_VECTOR(31 DOWNTO 0);
@@ -305,6 +320,9 @@ SIGNAL	CACHE_POKEY_DO : STD_LOGIC_VECTOR(7 DOWNTO 0);
 SIGNAL	POKEY_IRQ : STD_LOGIC;
 SIGNAL	POKEY_WRITE_ENABLE : STD_LOGIC;
 SIGNAL	POKEY_REQUEST : STD_LOGIC;
+
+-- COVOX mirror
+SIGNAL	D6_WRITE_ENABLE : STD_LOGIC;
 
 -- PIA
 SIGNAL	PIA_DO :  STD_LOGIC_VECTOR(7 DOWNTO 0);
@@ -330,15 +348,15 @@ signal memac_write_enable : std_logic;
 signal memac_cpu_access : std_logic;
 signal memac_antic_access : std_logic;
 signal memac_check : std_logic;
-signal memac_active : std_logic;
 signal memac_data_write : std_logic_vector(7 downto 0);
 signal memac_data_read : std_logic_vector(7 downto 0);
 signal memac_request : std_logic;
 signal memac_request_complete : std_logic;
-signal memac_dma_enable : std_logic;
-signal dma_fetch_vbxe_adj : std_logic;
 
 signal VBXE_IRQ_N : std_logic;
+
+signal gtia_interlace : std_logic;
+signal gtia_interlace_field : std_logic;
 
 -- PBI
 SIGNAL PBI_ADDR_INT : std_logic_vector(15 downto 0);
@@ -369,9 +387,6 @@ PBI_WRITE_DATA <= WRITE_DATA;
 PBI_SNOOP_DATA <= MEMORY_DATA;
 PBI_SNOOP_READY <= MEMORY_READY_CPU or MEMORY_READY_ANTIC;
 
-dma_fetch_vbxe_adj <= 
-	dma_fetch and memac_dma_enable;
-
 enables : entity work.shared_enable
 GENERIC MAP(cycle_length => cycle_length)
 PORT MAP(CLK => CLK,
@@ -384,8 +399,7 @@ PORT MAP(CLK => CLK,
 		 ANTIC_ENABLE_179 => ANTIC_ENABLE_179,
 		 ANTIC_ENABLE_179_DOUBLE => ANTIC_ENABLE_179_DOUBLE,
 		 oldcpu_enable => ENABLE_179_MEMWAIT,
-		 CPU_ENABLE_OUT => CPU_SHARED_ENABLE,
-		 CLOCK_SHIFT => CLOCK_SHIFT);
+		 CPU_ENABLE_OUT => CPU_SHARED_ENABLE);
 
 CPU_6502_RESET <= NOT(RESET_N); 
 cpu6502 : entity work.cpu
@@ -433,16 +447,16 @@ PORT MAP(CLK => CLK,
 		 dma_address_out => ANTIC_ADDR);
 
 pokeym : entity work.pokeymax
+GENERIC MAP(version => "31MiSTer")
 PORT MAP(CLK => CLK,
 	RESET_N => RESET_N,
 	ENABLE_179 => ANTIC_ENABLE_179,
 	ENABLE_179_DOUBLE => ANTIC_ENABLE_179_DOUBLE,
-	CLOCK_SHIFT => CLOCK_SHIFT,
-	VBXE_MEMAC_ACTIVE => memac_active,
 	ADDR => PBI_ADDR_INT(7 downto 0),
 	DATA_IN => WRITE_DATA(7 downto 0),
 	REQUEST => POKEY_REQUEST,
 	WR_EN => POKEY_WRITE_ENABLE,
+	D6_WR_EN => D6_WRITE_ENABLE,
 	DATA_OUT => POKEY_DO,
 	DRIVE_DATA_OUT => DRIVE_POKEY_DO,
 	KEYBOARD_SCAN => KEYBOARD_SCAN,
@@ -506,20 +520,39 @@ PORT MAP(
 	DATA_IN => WRITE_DATA(7 DOWNTO 0),
 	WR_EN => ULTIME_WRITE_ENABLE,
 	DATA_OUT => ULTIME_DO,
-	RTC_IN => RTC
+	RTC_IN => RTC,
+	CLK_CONF => CLK_CONF
+);
+
+vbxe_memory : entity work.large_bram
+PORT MAP(
+	clk => CLK,
+	reset_n => RESET_N,
+	data => vbxe_vram_data,
+	address => vbxe_vram_addr,
+	req => vbxe_vram_request,
+	we => vbxe_vram_wr_en,
+	ready => vbxe_vram_request_complete,
+	q => vbxe_vram_data_in
 );
 
 vbxe_board : entity work.VBXE
-GENERIC MAP ( cycle_length => cycle_length)
+GENERIC MAP ( cycle_length => cycle_length, atmap_bram => true)
 PORT MAP(
 	CLK => CLK,
 	ENABLE => VBXE_SWITCH,
-	NTSC_FIX => VBXE_NTSC_FIX,
+	VER_127 => VBXE_VER_127,
+	TURBO => VBXE_TURBO,
+	GTIA_CLIP_IN => CLIP_SIDES,
+	GTIA_CLIP_OUT => CLIP_SIDES_GTIA,
+	GTIA_XCOLOR_IN => GTIA_XCOLOR,
+	GTIA_XCOLOR_OUT => XCOLOR_GTIA,
 	ENABLE_179 => ANTIC_ENABLE_179, -- ENABLE_179_MEMWAIT,
-	CLOCK_SHIFT => CLOCK_SHIFT,
 	RESET_N => RESET_N,
+	POWER_RESET => POWER_RESET,
 	SOFT_RESET => VBXE_SOFT_RESET,
 	PAL => PAL,
+	INTERLACE_FIELD_ON => gtia_interlace and not(gtia_interlace_field),
 	ADDR => PBI_ADDR_INT(4 DOWNTO 0),
 	DATA_IN => WRITE_DATA(7 DOWNTO 0),
 	WR_EN => VBXE_WRITE_ENABLE,
@@ -532,18 +565,23 @@ PORT MAP(
 	VBXE_UPLOAD_PALETTE_RGB => VBXE_PALETTE_RGB,
 	VBXE_UPLOAD_PALETTE_INDEX => VBXE_PALETTE_INDEX,
 	VBXE_UPLOAD_PALETTE_COLOR => VBXE_PALETTE_COLOR,
+
+	vram_addr => vbxe_vram_addr,
+	vram_data => vbxe_vram_data,
+	vram_data_in => vbxe_vram_data_in,
+	vram_request => vbxe_vram_request,
+	vram_wr_en => vbxe_vram_wr_en,
+	vram_request_complete => vbxe_vram_request_complete,
+
 	memac_address => memac_address,
 	memac_write_enable => memac_write_enable,
 	memac_cpu_access => memac_cpu_access,
 	memac_antic_access => memac_antic_access,
 	memac_check => memac_check,
-	memac_active => memac_active,
 	memac_data_in => memac_data_write,
 	memac_data_out => memac_data_read,
 	memac_request => memac_request,
 	memac_request_complete => memac_request_complete,
-	memac_dma_enable => memac_dma_enable,
-	memac_dma_address => dma_addr,
 	irq_n => VBXE_IRQ_N,
 	video_clock_antic_lowres => ANTIC_COLOUR_CLOCK_OUT,
 	video_clock_antic_highres => ANTIC_HIGHRES_COLOUR_CLOCK_OUT,
@@ -553,6 +591,7 @@ PORT MAP(
 	gtia_active_hr => GTIA_ACTIVE_HR_OUT,
 	gtia_active_hr_mod => GTIA_ACTIVE_HR_IN,
 	gtia_prior => GTIA_PRIOR,
+	gtia_prior_mod => GTIA_PRIOR_IN,
 	gtia_prior_raw => GTIA_PRIOR_RAW,
 	gtia_pf0 => GTIA_PF0_OUT,
 	gtia_pf1 => GTIA_PF1_OUT,
@@ -565,7 +604,7 @@ PORT MAP(
 	ov_palette => VBXE_OV_PALETTE,
 	ov_pixel => VBXE_OV_PIXEL,
 	ov_pixel_active => VBXE_OV_PIXEL_ACTIVE,
-	xcolor => GTIA_XCOLOR,
+	xcolor => VBXE_XCOLOR,
 	VSYNC => GTIA_VSYNC,
 	GTIA_HPOS => GTIA_HPOS
 );
@@ -576,7 +615,7 @@ PORT MAP(CLK => CLK,
 		 CPU_FETCH => CPU_FETCH,
 		 CPU_WRITE_N => R_W_N,
 		 ANTIC_FETCH => ANTIC_FETCH,
-		 DMA_FETCH => dma_fetch_vbxe_adj,
+		 DMA_FETCH => dma_fetch,
 		 DMA_READ_ENABLE => DMA_READ_ENABLE,
 		 DMA_32BIT_WRITE_ENABLE => DMA_32BIT_WRITE_ENABLE,
 		 DMA_16BIT_WRITE_ENABLE => DMA_16BIT_WRITE_ENABLE,
@@ -635,6 +674,7 @@ PORT MAP(CLK => CLK,
 
 		 ram_select => RAM_SELECT(2 downto 0),
 		 ATARI800MODE => ATARI800MODE,
+		 ATARI800MODE_16K => ATARI800MODE_16K,
 		 PBI_ROM_MODE => PBI_ROM_MODE,
 		 XEX_LOADER_MODE => XEX_LOADER_MODE,
 		 ROM_DATA => ROM_DO,
@@ -650,6 +690,7 @@ PORT MAP(CLK => CLK,
 		 ANTIC_WR_ENABLE => ANTIC_WRITE_ENABLE,
 		 PIA_WR_ENABLE => PIA_WRITE_ENABLE,
 		 PIA_RD_ENABLE => PIA_READ_ENABLE,
+		 D6_WR_ENABLE => D6_WRITE_ENABLE,
 		 ULTIME_WR_ENABLE => ULTIME_WRITE_ENABLE,
 		 RAM_WR_ENABLE => RAM_WRITE_ENABLE,
 		 ROM_WR_ENABLE => ROM_WRITE_ENABLE,
@@ -703,18 +744,19 @@ PORT MAP(CLK => CLK,
 		 CPU_ENABLE_ORIGINAL => ENABLE_179_MEMWAIT, -- for subsequent pmg fetches
 		 RESET_N => RESET_N,
 		 PAL => PAL,
-		 CLIP_SIDES => CLIP_SIDES,
+		 CLIP_SIDES => CLIP_SIDES_GTIA,
+		 GTIA_XCOLOR => XCOLOR_GTIA,
 		 ENABLE_179 => ANTIC_ENABLE_179,
 		 COLOUR_CLOCK => ANTIC_COLOUR_CLOCK_OUT,
 		 COLOUR_CLOCK_HIGHRES => ANTIC_HIGHRES_COLOUR_CLOCK_OUT,
-		 COLOUR_CLOCK_VBXE => VBXE_COLOUR_CLOCK_OUT,
+		 COLOUR_CLOCK_VBXE => VBXE_SWITCH and VBXE_COLOUR_CLOCK_OUT,
 		 ANTIC_DMA_ENABLED => ANTIC_DMA_ENABLED,
-		 VBXE_SWITCH => VBXE_SWITCH,
 		 GTIA_HIGHRES_OUT => GTIA_HIGHRES_OUT,
 		 GTIA_HIGHRES_IN => GTIA_HIGHRES_IN,
 		 GTIA_ACTIVE_HR_OUT => GTIA_ACTIVE_HR_OUT,
 		 GTIA_ACTIVE_HR_IN => GTIA_ACTIVE_HR_IN,
 		 GTIA_PRIOR => GTIA_PRIOR,
+		 GTIA_PRIOR_IN => GTIA_PRIOR_IN,
 		 GTIA_PRIOR_RAW => GTIA_PRIOR_RAW,
 		 GTIA_PF0_OUT => GTIA_PF0_OUT,
 		 GTIA_PF1_OUT => GTIA_PF1_OUT,
@@ -728,9 +770,9 @@ PORT MAP(CLK => CLK,
 		 VBXE_OV_PIXEL => VBXE_OV_PIXEL,
 		 VBXE_OV_PIXEL_ACTIVE => VBXE_OV_PIXEL_ACTIVE,
 		 PALETTE_out => GTIA_PALETTE,
-		 XCOLOR => GTIA_XCOLOR,
+		 VBXE_XCOLOR => VBXE_XCOLOR,
 		 GTIA_VSYNC => GTIA_VSYNC,
-		 HPOS_OUT => GTIA_HPOS,
+		 GTIA_HPOS => GTIA_HPOS,
 
 		 CONSOL_OUT => CONSOL_OUT,
 		 CONSOL_IN => CONSOL_IN,
@@ -746,8 +788,8 @@ PORT MAP(CLK => CLK,
 		 HBLANK => open,
 		 VBLANK => open,
 		 interlace_enable => interlace_enable,
-		 interlace => interlace,
-		 interlace_field => interlace_field,
+		 interlace => gtia_interlace,
+		 interlace_field => gtia_interlace_field,
 		 BURST => VIDEO_BURST,
 		 START_OF_FIELD => VIDEO_START_OF_FIELD,
 		 ODD_LINE => VIDEO_ODD_LINE,
@@ -757,7 +799,10 @@ PORT MAP(CLK => CLK,
 -- Both negated and non-negated works, but technically it should be negated (or?)
 GTIA_SOUND <= not(CONSOL_OUT(3));
 
-	-- colour palette
+interlace <= gtia_interlace;
+interlace_field <= gtia_interlace_field;
+
+-- colour palette
 
 gen_palette_none : if palette=0 generate
 	VIDEO_B_GTIA <= COLOUR;

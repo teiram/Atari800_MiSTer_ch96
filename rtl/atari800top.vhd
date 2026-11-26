@@ -22,6 +22,7 @@ PORT
 
 	PAL        : IN  STD_LOGIC;
 	CLIP_SIDES : IN  STD_LOGIC;
+	GTIA_XCOLOR : IN  STD_LOGIC := '0';
 	VGA_VS     : OUT STD_LOGIC;
 	VGA_HS     : OUT STD_LOGIC;
 	VGA_BLANK  : OUT STD_LOGIC;
@@ -122,12 +123,14 @@ PORT
 	CPU_SPEED  : IN  STD_LOGIC_VECTOR(5 downto 0);
 	RAM_SIZE   : IN  STD_LOGIC_VECTOR(2 downto 0);
 	OS_MODE_800   : IN  STD_LOGIC;
+	OS_800_16K   : IN  STD_LOGIC;
 	PBI_MODE      : IN  STD_LOGIC;
 	XEX_LOADER_MODE : IN  STD_LOGIC;
 	WARM_RESET_MENU : IN STD_LOGIC;
 	COLD_RESET_MENU : IN STD_LOGIC;
 	RTC        : IN STD_LOGIC_VECTOR(64 downto 0);
-	VBXE_MODE  : IN STD_LOGIC_VECTOR(2 downto 0) := "000";
+	CLK_CONF   : IN STD_LOGIC_VECTOR(2 downto 0);
+	VBXE_MODE  : IN STD_LOGIC_VECTOR(3 downto 0) := (others=>'0');
 	VBXE_PALETTE_RGB : IN STD_LOGIC_VECTOR(2 downto 0);
 	VBXE_PALETTE_INDEX : IN STD_LOGIC_VECTOR(7 downto 0);
 	VBXE_PALETTE_COLOR : IN STD_LOGIC_VECTOR(6 downto 0);
@@ -258,6 +261,9 @@ signal space_tmp : std_logic;
 signal warm_reset_request : std_logic;
 signal cold_reset_request : std_logic;
 signal tape_hold : std_logic;
+signal power_reset : std_logic;
+signal soft_reset : std_logic;
+signal halt_request : std_logic;
 
 signal tape_fsk_out : std_logic;
 signal tape_pwm_out : std_logic;
@@ -374,15 +380,20 @@ begin
 
 			if cnt < 50000000 then
 				cnt := cnt + 1;
-				option_tmp <= option_tmp or SET_OPTION_FORCE_IN or JOY(5);
 				start_tmp <= start_tmp or SET_START_FORCE_IN;
 				space_tmp <= space_tmp or SET_SPACE_FORCE_IN;
 			else
 				tape_hold <= '0';
-				option_tmp <= '0';
 				start_tmp <= '0';
 				space_tmp <= '0';
 			end if;
+
+			if cnt < 25000000 then
+				option_tmp <= option_tmp or SET_OPTION_FORCE_IN or JOY(5);
+			else
+				option_tmp <= '0';
+			end if;
+
 			warm_reset_request <= not(reset_rnmi_atari) and (warm_reset_request or warm_reset_menu);
 			cold_reset_request <= cold_reset_request or cold_reset_menu;
 		end if;
@@ -449,6 +460,7 @@ PORT MAP
 (
 	CLK => CLK,
 	RESET_N => areset_n,
+	POWER_RESET => power_reset,
 
 	VIDEO_VS => VGA_VS,
 	VIDEO_HS => VGA_HS,
@@ -527,14 +539,18 @@ PORT MAP
 	RAM_SELECT => RAM_SIZE,
 	PAL => PAL,
 	CLIP_SIDES => CLIP_SIDES,
+	GTIA_XCOLOR => GTIA_XCOLOR,
 	RESET_RNMI => reset_rnmi_atari,
 	ATARI800MODE => OS_MODE_800,
+	ATARI800MODE_16K => OS_800_16K,
 	PBI_ROM_MODE => PBI_MODE,
 	XEX_LOADER_MODE => XEX_LOADER_MODE,
 	RTC => RTC,
+	CLK_CONF => CLK_CONF,
 	VBXE_SWITCH => VBXE_MODE(0) or VBXE_MODE(1),
 	VBXE_REG_BASE => VBXE_MODE(1),
-	VBXE_NTSC_FIX => VBXE_MODE(2),
+	VBXE_VER_127 => VBXE_MODE(2),
+	VBXE_TURBO => VBXE_MODE(3),
 	VBXE_PALETTE_RGB => VBXE_PALETTE_RGB,
 	VBXE_PALETTE_INDEX => VBXE_PALETTE_INDEX,
 	VBXE_PALETTE_COLOR => VBXE_PALETTE_COLOR,
@@ -639,7 +655,11 @@ PORT MAP
 
 joy <= joy1 or joy2 or joy3 or joy4;
 
-HOT_KEYS <= ps2_keys(16#111#) & (FKEYS(9) or cold_reset_request) & (FKEYS(8) or warm_reset_request);
+power_reset <= FKEYS(9) or cold_reset_request;
+soft_reset <= FKEYS(8) or warm_reset_request;
+halt_request <= ps2_keys(16#111#);
+
+HOT_KEYS <= halt_request & power_reset & soft_reset;
 
 pause_atari <= set_pause_in or OSD_PAUSE;
 reset_atari <= set_reset_in;
