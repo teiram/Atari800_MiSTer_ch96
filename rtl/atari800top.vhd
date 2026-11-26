@@ -51,6 +51,33 @@ PORT
 	SDRAM_A    : OUT STD_LOGIC_VECTOR(12 DOWNTO 0);
 	SDRAM_DQ   : INOUT STD_LOGIC_VECTOR(15 DOWNTO 0);
 
+	-- Calibrated PSRAM interface (physical pads and PLL/calibration plumbing)
+	PSRAM_SCLK     : OUT STD_LOGIC;
+	PSRAM_CE_N     : OUT STD_LOGIC;
+	PSRAM_SIO_OUT  : OUT STD_LOGIC_VECTOR(3 DOWNTO 0);
+	PSRAM_SIO_OE   : OUT STD_LOGIC_VECTOR(3 DOWNTO 0);
+	PSRAM_SIO_IN   : IN  STD_LOGIC_VECTOR(3 DOWNTO 0);
+	PSRAM2_SCLK    : OUT STD_LOGIC;
+	PSRAM2_CE_N    : OUT STD_LOGIC;
+	PSRAM2_SIO_OUT : OUT STD_LOGIC_VECTOR(3 DOWNTO 0);
+	PSRAM2_SIO_OE  : OUT STD_LOGIC_VECTOR(3 DOWNTO 0);
+	PSRAM2_SIO_IN  : IN  STD_LOGIC_VECTOR(3 DOWNTO 0);
+
+	PSRAM_INIT       : IN  STD_LOGIC;
+	PSRAM_CLK        : IN  STD_LOGIC;
+	PSRAM_CLK_REF    : IN  STD_LOGIC;
+	PSRAM_CLK_CAP    : IN  STD_LOGIC;
+	PSRAM_SCANCLK    : IN  STD_LOGIC;
+	PSRAM_PHASE_DONE : IN  STD_LOGIC;
+	PSRAM_PHASE_EN   : OUT STD_LOGIC;
+	PSRAM_UPDN       : OUT STD_LOGIC;
+	PSRAM_CNTSEL     : OUT STD_LOGIC_VECTOR(4 DOWNTO 0);
+	PSRAM_CAL_DONE   : OUT STD_LOGIC;
+	PSRAM_CAL_FAIL   : OUT STD_LOGIC;
+	PSRAM_CAL_BUSY   : OUT STD_LOGIC;
+	PSRAM_CAL_STATUS : OUT STD_LOGIC_VECTOR(63 DOWNTO 0);
+	PSRAM_CAL_READY  : OUT STD_LOGIC;
+
 	TURBOFREEZER_ROM_LOADED : in std_logic;
 	OSD_PAUSE : in std_logic;
 	SDRAM_READY : out std_logic;
@@ -247,6 +274,59 @@ constant tape_pwm_config_kso2 : std_logic_vector(2 downto 0) := "100";
 constant tape_pwm_config_blizzard : std_logic_vector(2 downto 0) := "101";
 constant tape_pwm_config_rambit : std_logic_vector(2 downto 0) := "110";
 constant tape_pwm_config_6000 : std_logic_vector(2 downto 0) := "111";
+
+component psram_sdram
+generic (
+	S          : integer := 20;
+	CAL_BASE   : std_logic_vector(22 downto 0) := "11111000000000000000000";
+	DPS_CNTL   : std_logic_vector(4 downto 0) := "00010";
+	DPS_DIRUP  : integer := 1;
+	OP_TMO     : integer := 16384;
+	PWRUP_CYCLES : integer := 30000;
+	RST_CYCLES   : integer := 4000;
+	MID_CYCLES   : integer := 100;
+	CAL_WORDS    : integer := 16;
+	CAL_PASSES   : integer := 4
+);
+port (
+	PSRAM_SCLK     : out std_logic;
+	PSRAM_CE_N     : out std_logic;
+	PSRAM_SIO_OUT  : out std_logic_vector(3 downto 0);
+	PSRAM_SIO_OE   : out std_logic_vector(3 downto 0);
+	PSRAM_SIO_IN   : in  std_logic_vector(3 downto 0);
+	PSRAM2_SCLK    : out std_logic;
+	PSRAM2_CE_N    : out std_logic;
+	PSRAM2_SIO_OUT : out std_logic_vector(3 downto 0);
+	PSRAM2_SIO_OE  : out std_logic_vector(3 downto 0);
+	PSRAM2_SIO_IN  : in  std_logic_vector(3 downto 0);
+	init           : in  std_logic;
+	clk            : in  std_logic;
+	clk_ref        : in  std_logic;
+	clk_cap        : in  std_logic;
+	scanclk        : in  std_logic;
+	pll_phase_done : in  std_logic;
+	pll_phase_en   : out std_logic;
+	pll_updn       : out std_logic;
+	pll_cntsel     : out std_logic_vector(4 downto 0);
+	cal_done       : out std_logic;
+	cal_fail       : out std_logic;
+	cal_busy       : out std_logic;
+	cal_status     : out std_logic_vector(63 downto 0);
+	cal_ready      : out std_logic;
+	addr           : in  std_logic_vector(24 downto 0);
+	din            : in  std_logic_vector(31 downto 0);
+	dout           : out std_logic_vector(31 downto 0);
+	read_en        : in  std_logic;
+	write_en       : in  std_logic;
+	request        : in  std_logic;
+	byte_access    : in  std_logic;
+	word_access    : in  std_logic;
+	longword_access: in  std_logic;
+	refresh        : in  std_logic;
+	complete       : out std_logic;
+	reset_client_n : out std_logic
+);
+end component;
 
 BEGIN
 
@@ -503,42 +583,58 @@ TAPE_ACTIVE <= ((fsk_act and tape_fsk_motor) or (pwm_act and tape_pwm_motor)) an
 
 HPS_DMA_DATA_IN <= dma_memory_data(7 downto 0);
 
-sdram_adaptor : entity work.sdram_statemachine
-GENERIC MAP
-(
-	ADDRESS_WIDTH => 24,
-	AP_BIT => 10,
-	COLUMN_WIDTH => 9,
-	ROW_WIDTH => 13
-)
+-- The legacy SDRAM pads are unused on Ch96; keep them idle.
+SDRAM_BA   <= (others => '0');
+SDRAM_nCS  <= '1';
+SDRAM_nRAS <= '1';
+SDRAM_nCAS <= '1';
+SDRAM_nWE  <= '1';
+SDRAM_DQML <= '1';
+SDRAM_DQMH <= '1';
+SDRAM_A    <= (others => '0');
+SDRAM_DQ   <= (others => 'Z');
+
+psram_adaptor : component psram_sdram
 PORT MAP
 (
-	CLK_SYSTEM => CLK,
-	CLK_SDRAM => CLK_SDRAM,
-	RESET_N =>  RESET_N,
-	READ_EN => SDRAM_READ_ENABLE,
-	WRITE_EN => SDRAM_WRITE_ENABLE,
-	REQUEST => SDRAM_REQUEST,
-	BYTE_ACCESS => SDRAM_WIDTH_8BIT_ACCESS,
-	WORD_ACCESS => SDRAM_WIDTH_16BIT_ACCESS,
-	LONGWORD_ACCESS => SDRAM_WIDTH_32BIT_ACCESS,
-	REFRESH => SDRAM_REFRESH,
-	ADDRESS_IN => SDRAM_ADDR,
-	DATA_IN => SDRAM_DI,
-	SDRAM_DQ => SDRAM_DQ,
-	COMPLETE => SDRAM_REQUEST_COMPLETE,
-	SDRAM_BA0 => SDRAM_BA(0),
-	SDRAM_BA1 => SDRAM_BA(1),
-	SDRAM_CKE => SDRAM_CKE,
-	SDRAM_CS_N => SDRAM_nCS,
-	SDRAM_RAS_N => SDRAM_nRAS,
-	SDRAM_CAS_N => SDRAM_nCAS,
-	SDRAM_WE_N => SDRAM_nWE,
-	SDRAM_ldqm => SDRAM_DQML,
-	SDRAM_udqm => SDRAM_DQMH,
-	DATA_OUT => SDRAM_DO,
-	SDRAM_ADDR => SDRAM_A,
-	reset_client_n => SDRAM_RESET_N
+	PSRAM_SCLK     => PSRAM_SCLK,
+	PSRAM_CE_N     => PSRAM_CE_N,
+	PSRAM_SIO_OUT  => PSRAM_SIO_OUT,
+	PSRAM_SIO_OE   => PSRAM_SIO_OE,
+	PSRAM_SIO_IN   => PSRAM_SIO_IN,
+	PSRAM2_SCLK    => PSRAM2_SCLK,
+	PSRAM2_CE_N    => PSRAM2_CE_N,
+	PSRAM2_SIO_OUT => PSRAM2_SIO_OUT,
+	PSRAM2_SIO_OE  => PSRAM2_SIO_OE,
+	PSRAM2_SIO_IN  => PSRAM2_SIO_IN,
+
+	init           => PSRAM_INIT,
+	clk            => PSRAM_CLK,
+	clk_ref        => PSRAM_CLK_REF,
+	clk_cap        => PSRAM_CLK_CAP,
+	scanclk        => PSRAM_SCANCLK,
+	pll_phase_done => PSRAM_PHASE_DONE,
+	pll_phase_en   => PSRAM_PHASE_EN,
+	pll_updn       => PSRAM_UPDN,
+	pll_cntsel     => PSRAM_CNTSEL,
+	cal_done       => PSRAM_CAL_DONE,
+	cal_fail       => PSRAM_CAL_FAIL,
+	cal_busy       => PSRAM_CAL_BUSY,
+	cal_status     => PSRAM_CAL_STATUS,
+	cal_ready      => PSRAM_CAL_READY,
+
+	addr            => SDRAM_ADDR,
+	din             => SDRAM_DI,
+	dout            => SDRAM_DO,
+	read_en         => SDRAM_READ_ENABLE,
+	write_en        => SDRAM_WRITE_ENABLE,
+	request         => SDRAM_REQUEST,
+	byte_access     => SDRAM_WIDTH_8BIT_ACCESS,
+	word_access     => SDRAM_WIDTH_16BIT_ACCESS,
+	longword_access => SDRAM_WIDTH_32BIT_ACCESS,
+	refresh         => SDRAM_REFRESH,
+	complete        => SDRAM_REQUEST_COMPLETE,
+	reset_client_n  => SDRAM_RESET_N
 );
 
 joy <= joy1 or joy2 or joy3 or joy4;

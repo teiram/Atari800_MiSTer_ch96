@@ -80,4 +80,10 @@ set_global_assignment -name VHDL_FILE rtl/bram.vhd
 set_global_assignment -name VERILOG_FILE rtl/hps_ext.v
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/articolor.sv
 set_global_assignment -name VHDL_FILE rtl/atari800top.vhd
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/psram.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/psram_cal3.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/psram_dps.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/psram_sdram.sv
+set_global_assignment -name QIP_FILE rtl/pll/psram_pll.qip
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/pll/psram_pll.v
 set_global_assignment -name SYSTEMVERILOG_FILE Atari800.sv

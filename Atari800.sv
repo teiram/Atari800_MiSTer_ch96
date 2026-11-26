@@ -21,7 +21,7 @@
 
 module emu
 (
-	`include "sys/emu_ports.vh"
+	`include "template/sys/emu_ports.vh"
 );
 
 assign ADC_BUS  = 'Z;
@@ -218,7 +218,34 @@ pll pll
 	.locked(locked)
 );
 
-wire reset = RESET;
+// Dedicated PSRAM PLL.  The original core PLL above is untouched so the
+// Atari system clock and video clocks keep their original frequencies.
+wire psram_locked;
+wire clk_ram;
+wire clk_cap;
+wire psram_phase_en, psram_updn, psram_phase_done;
+wire [4:0] psram_cntsel;
+wire psram_cal_done, psram_cal_fail, psram_cal_busy;
+wire [63:0] psram_cal_status;
+wire psram_cal_ready;
+
+psram_pll psram_pll
+(
+	.refclk(CLK_50M),
+	.rst(0),
+	.outclk_0(),
+	.outclk_1(clk_ram),
+	.outclk_2(clk_cap),
+	.locked(psram_locked),
+	.phase_en(psram_phase_en),
+	.scanclk(CLK_50M),
+	.updn(psram_updn),
+	.cntsel(psram_cntsel),
+	.phase_done(psram_phase_done)
+);
+
+wire psram_init = ~(locked && psram_locked);
+wire reset = RESET | psram_init | ~psram_cal_ready;
 
 //////////////////   HPS I/O   ///////////////////
 wire [15:0] joy_0;
@@ -510,6 +537,32 @@ atari800top atari800top
 	.SDRAM_nCS(SDRAM_nCS),
 	.SDRAM_DQMH(SDRAM_DQMH),
 	.SDRAM_DQML(SDRAM_DQML),
+
+	.PSRAM_SCLK(PSRAM_SCLK),
+	.PSRAM_CE_N(PSRAM_CE_N),
+	.PSRAM_SIO_OUT(PSRAM_SIO_OUT),
+	.PSRAM_SIO_OE(PSRAM_SIO_OE),
+	.PSRAM_SIO_IN(PSRAM_SIO_IN),
+	.PSRAM2_SCLK(PSRAM2_SCLK),
+	.PSRAM2_CE_N(PSRAM2_CE_N),
+	.PSRAM2_SIO_OUT(PSRAM2_SIO_OUT),
+	.PSRAM2_SIO_OE(PSRAM2_SIO_OE),
+	.PSRAM2_SIO_IN(PSRAM2_SIO_IN),
+
+	.PSRAM_INIT(psram_init),
+	.PSRAM_CLK(clk_ram),
+	.PSRAM_CLK_REF(clk_sys),
+	.PSRAM_CLK_CAP(clk_cap),
+	.PSRAM_SCANCLK(CLK_50M),
+	.PSRAM_PHASE_DONE(psram_phase_done),
+	.PSRAM_PHASE_EN(psram_phase_en),
+	.PSRAM_UPDN(psram_updn),
+	.PSRAM_CNTSEL(psram_cntsel),
+	.PSRAM_CAL_DONE(psram_cal_done),
+	.PSRAM_CAL_FAIL(psram_cal_fail),
+	.PSRAM_CAL_BUSY(psram_cal_busy),
+	.PSRAM_CAL_STATUS(psram_cal_status),
+	.PSRAM_CAL_READY(psram_cal_ready),
 
 	.TURBOFREEZER_ROM_LOADED(turbofreezer_rom_loaded),
 	.SDRAM_READY(sdram_ready),
