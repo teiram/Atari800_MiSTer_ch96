@@ -11,10 +11,10 @@ derive_clock_uncertainty
 # PSRAM bridge CDC. clk_sys (core PLL C0) <-> clk_ram (PSRAM PLL C1) uses
 # toggle handshakes; clk_det samples C1 in the phase-shifted capture clock C2.
 # These are deliberately asynchronous crossings.
-set_false_path -from [get_clocks {*|pll|pll_inst|altera_pll_i|general[0].gpll~PLL_OUTPUT_COUNTER|divclk}] \
+set_false_path -from [get_clocks {*|pll|pll_inst|altera_pll_i|cyclonev_pll|counter[0].output_counter|divclk}] \
                -to   [get_clocks {*|psram_pll|altera_pll_i|cyclonev_pll|counter[1].output_counter|divclk}]
 set_false_path -from [get_clocks {*|psram_pll|altera_pll_i|cyclonev_pll|counter[1].output_counter|divclk}] \
-               -to   [get_clocks {*|pll|pll_inst|altera_pll_i|general[0].gpll~PLL_OUTPUT_COUNTER|divclk}]
+               -to   [get_clocks {*|pll|pll_inst|altera_pll_i|cyclonev_pll|counter[0].output_counter|divclk}]
 set_false_path -from [get_clocks {*|psram_pll|altera_pll_i|cyclonev_pll|counter[1].output_counter|divclk}] \
                -to   [get_clocks {*|psram_pll|altera_pll_i|cyclonev_pll|counter[2].output_counter|divclk}]
 
